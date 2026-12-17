@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#14171C"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="#FFFFFF"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
+            android:text="@string/settings_hint"
+            android:textColor="#8A919E"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/FieldLabel"
+            android:text="@string/label_start" />
+
+        <EditText
+            android:id="@+id/etStart"
+            style="@style/FieldInput"
+            android:hint="@string/hint_start"
+            android:inputType="time" />
+
+        <TextView
+            style="@style/FieldLabel"
+            android:text="@string/label_count" />
+
+        <EditText
+            android:id="@+id/etCount"
+            style="@style/FieldInput"
+            android:inputType="number" />
+
+        <TextView
+            style="@style/FieldLabel"
+            android:text="@string/label_duration" />
+
+        <EditText
+            android:id="@+id/etDuration"
+            style="@style/FieldInput"
+            android:inputType="number" />
+
+        <TextView
+            style="@style/FieldLabel"
+            android:text="@string/label_break" />
+
+        <EditText
+            android:id="@+id/etBreak"
+            style="@style/FieldInput"
+            android:inputType="number" />
+
+        <TextView
+            style="@style/FieldLabel"
+            android:text="@string/label_city" />
+
+        <EditText
+            android:id="@+id/etCity"
+            style="@style/FieldInput"
+            android:inputType="text"
+            android:maxLines="1" />
+
+        <Button
+            android:id="@+id/btnSave"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="#7CE38B"
+            android:text="@string/save"
+            android:textColor="#14171C"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:background="@drawable/widget_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:id="@+id/tvPreview"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#FFFFFF"
+                android:textSize="34sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvPreviewStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="#C8D0DA"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvPreviewCountdown"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#7CE38B"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvPreviewNext"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="#8A919E"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/widget_hint"
+            android:textColor="#5A616C"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

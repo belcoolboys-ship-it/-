@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Виджет Школа</string>
+    <string name="settings_hint">Настрой уроки — виджет на рабочем столе покажет время, погоду и сколько осталось до конца урока</string>
+    <string name="label_start">Начало занятий (ЧЧ:ММ)</string>
+    <string name="hint_start">например 08:30</string>
+    <string name="label_count">Количество уроков</string>
+    <string name="label_duration">Длина урока, минут</string>
+    <string name="label_break">Перемена, минут</string>
+    <string name="label_city">Город для погоды</string>
+    <string name="save">Сохранить</string>
+    <string name="widget_hint">Добавь виджет: долгое нажатие на рабочем столе → Виджеты → Виджет Школа</string>
+</resources>
