@@ -76,7 +76,7 @@ object Prefs {
 
     fun weather(context: Context): Pair<Double, Int>? {
         val p = prefs(context)
-        val temp = p.getString(KEY_W_TEMP)?.toDoubleOrNull() ?: return null
+        val temp = p.getString(KEY_W_TEMP, null)?.toDoubleOrNull() ?: return null
         return temp to p.getInt(KEY_W_CODE, 0)
     }
 
