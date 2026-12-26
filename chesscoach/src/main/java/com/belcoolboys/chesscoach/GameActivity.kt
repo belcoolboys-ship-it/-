@@ -3,6 +3,8 @@ package com.belcoolboys.chesscoach
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +28,8 @@ import com.belcoolboys.chesscoach.chess.Engine
 import com.belcoolboys.chesscoach.chess.Move
 import com.belcoolboys.chesscoach.vision.AndroidFrames
 import com.belcoolboys.chesscoach.vision.BoardGeometry
+import com.belcoolboys.chesscoach.vision.DetectedBoard
+import com.belcoolboys.chesscoach.vision.Detector
 import com.belcoolboys.chesscoach.vision.Frame
 import com.belcoolboys.chesscoach.vision.Frames
 import com.belcoolboys.chesscoach.vision.MatchStatus
@@ -34,6 +38,8 @@ import com.belcoolboys.chesscoach.vision.Recognizer
 import com.belcoolboys.chesscoach.vision.Stability
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
 
 class GameActivity : AppCompatActivity() {
 
@@ -44,16 +50,21 @@ class GameActivity : AppCompatActivity() {
         const val EXTRA_MAX_DEPTH = "maxDepth"
         const val EXTRA_ARROW = "arrow"
         const val EXTRA_FEN = "fen"
+        const val EXTRA_CALIB_AUTO = "calibAuto"
+        const val EXTRA_SOUND = "sound"
         private const val TARGET_WIDTH = 320
         private const val OUT_SIZE = 256
         private const val MARGIN = 7
+        private const val AUTO_TIMEOUT_MS = 15000L
+        private const val AUTO_DETECT_INTERVAL_MS = 300L
         private val CORNER_NAMES = listOf("a1", "h1", "h8", "a8")
         private val GREEN = Color.rgb(110, 220, 110)
         private val ORANGE = Color.rgb(0, 170, 255)
         private val RED = Color.rgb(255, 90, 90)
+        private val OPP = Color.rgb(255, 200, 90)
     }
 
-    private enum class Mode { CALIBRATE, CONFIRM, BASELINE, TRACK }
+    private enum class Mode { AUTO, CALIBRATE, CONFIRM, BASELINE, TRACK }
 
     private lateinit var previewView: PreviewView
     private lateinit var overlay: OverlayView
@@ -61,6 +72,7 @@ class GameActivity : AppCompatActivity() {
     private lateinit var hintText: TextView
     private lateinit var primaryButton: Button
     private lateinit var engine: Engine
+    private lateinit var toneGenerator: ToneGenerator
 
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
@@ -68,17 +80,33 @@ class GameActivity : AppCompatActivity() {
     private var myColor: Boolean? = true
     private var frontCamera = false
     private var arrowEnabled = true
+    private var calibAuto = true
+    private var soundEnabled = true
     private var startFen: String? = null
     private var board = Board.start()
     private val history = ArrayList<Board>()
     private var gameOverText: String? = null
 
+    @Volatile
     private var mode = Mode.CALIBRATE
+
+    @Volatile
     private var geometry: BoardGeometry? = null
+
+    @Volatile
+    private var lastFrame: Frame? = null
+
     private val clicks = ArrayList<Point>()
-    private val stability = Stability(1000)
+    private val stability = Stability(800)
     private var ref: Frame? = null
     private var transientUntil = 0L
+
+    private var autoSince: Long? = null
+    private var autoLast = 0L
+    private val autoHistory = ArrayList<List<Point>>()
+    private val autoQuality = ArrayList<Float>()
+    private var foundQuad: List<Point>? = null
+    private var calibQuality = 0f
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -88,6 +116,7 @@ class GameActivity : AppCompatActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            overlay.autoMode = mode == Mode.AUTO
             refreshHint()
             if (System.currentTimeMillis() > transientUntil) defaultStatus()
             overlay.invalidate()
@@ -104,13 +133,17 @@ class GameActivity : AppCompatActivity() {
         }
         frontCamera = intent.getBooleanExtra(EXTRA_FRONT, false)
         arrowEnabled = intent.getBooleanExtra(EXTRA_ARROW, true)
+        calibAuto = intent.getBooleanExtra(EXTRA_CALIB_AUTO, true)
+        soundEnabled = intent.getBooleanExtra(EXTRA_SOUND, true)
         startFen = intent.getStringExtra(EXTRA_FEN)
         board = startFen?.let { Board.fromFen(it) } ?: Board.start()
         engine = Engine(
             thinkMs = intent.getIntExtra(EXTRA_THINK_MS, 2000),
             maxDepth = intent.getIntExtra(EXTRA_MAX_DEPTH, 3),
         )
+        toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
         buildUi()
+        startCalibration(manual = false)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
@@ -123,6 +156,7 @@ class GameActivity : AppCompatActivity() {
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         engine.close()
+        toneGenerator.release()
         executor.shutdown()
         super.onDestroy()
     }
@@ -171,8 +205,6 @@ class GameActivity : AppCompatActivity() {
         addButton("Выход") { finish() }
         root.addView(buttons)
         setContentView(root)
-        updatePrimaryButton()
-        defaultStatus()
     }
 
     private fun startCamera() {
@@ -197,16 +229,126 @@ class GameActivity : AppCompatActivity() {
             val frame = AndroidFrames.fromImageProxy(proxy, TARGET_WIDTH) ?: return
             val size = frame.w to frame.h
             if (overlay.cameraSize != size) runOnUiThread { overlay.cameraSize = size }
-            val g = geometry ?: return
-            if (mode != Mode.BASELINE && mode != Mode.TRACK) return
-            val warped = Frames.warp(frame, g.topToCam, OUT_SIZE)
-            val normalized = Frames.normalize(warped)
-            val settled = stability.update(normalized, System.currentTimeMillis()) ?: return
-            val features = Frame(OUT_SIZE, OUT_SIZE, settled.gray)
-            runOnUiThread { onSettled(features) }
+            lastFrame = frame
+            when (mode) {
+                Mode.AUTO -> autoCalibrate(frame)
+                Mode.BASELINE, Mode.TRACK -> {
+                    val g = geometry ?: return
+                    val warped = Frames.warp(frame, g.topToCam, OUT_SIZE)
+                    val normalized = Frames.normalize(warped)
+                    val settled = stability.update(normalized, System.currentTimeMillis()) ?: return
+                    val features = Frame(OUT_SIZE, OUT_SIZE, settled.gray)
+                    runOnUiThread { onSettled(features) }
+                }
+                else -> Unit
+            }
         } finally {
             proxy.close()
         }
+    }
+
+    private fun autoCalibrate(frame: Frame) {
+        val now = System.currentTimeMillis()
+        if (autoSince == null) autoSince = now
+        if (now - autoLast >= AUTO_DETECT_INTERVAL_MS) {
+            autoLast = now
+            val res = Detector.detectBoard(frame, Detector.piecePolarity(board))
+            val w = frame.w
+            val h = frame.h
+            runOnUiThread { onAutoDetected(res, w, h) }
+        }
+        val since = autoSince
+        if (since != null && now - since > AUTO_TIMEOUT_MS) {
+            runOnUiThread {
+                if (mode == Mode.AUTO) {
+                    mode = Mode.CALIBRATE
+                    clicks.clear()
+                    overlay.clicks = emptyList()
+                    overlay.calibrateMode = true
+                    overlay.autoMode = false
+                    foundQuad = null
+                    overlay.foundQuad = null
+                    setStatus("Сама доску не нашла — кликните 4 угла (a1, h1, h8, a8)", ORANGE, 10)
+                    updatePrimaryButton()
+                }
+            }
+        }
+    }
+
+    private fun onAutoDetected(res: DetectedBoard?, w: Int, h: Int) {
+        if (mode != Mode.AUTO) return
+        if (res == null) {
+            autoHistory.clear()
+            foundQuad = null
+            overlay.foundQuad = null
+            return
+        }
+        val corners = res.corners
+        foundQuad = corners
+        overlay.foundQuad = corners
+        autoQuality.add(res.quality)
+        if (autoQuality.size > 3) autoQuality.removeAt(0)
+        val tol = 0.015f * sqrt((w * w + h * h).toFloat())
+        if (autoHistory.isNotEmpty()) {
+            val prev = autoHistory.last()
+            val jumped = corners.indices.any {
+                abs(corners[it].x - prev[it].x) > tol || abs(corners[it].y - prev[it].y) > tol
+            }
+            if (jumped) autoHistory.clear()
+        }
+        autoHistory.add(corners)
+        if (autoHistory.size >= 3) {
+            val last3 = autoHistory.takeLast(3)
+            val avg = List(4) { i ->
+                Point(
+                    last3.map { it[i].x }.average().toFloat(),
+                    last3.map { it[i].y }.average().toFloat(),
+                )
+            }
+            geometry = BoardGeometry(avg, OUT_SIZE)
+            overlay.geometry = geometry
+            calibQuality = autoQuality.average().toFloat()
+            mode = Mode.BASELINE
+            overlay.autoMode = false
+            foundQuad = null
+            overlay.foundQuad = null
+            stability.reset()
+            setStatus("Доска найдена. Если сетка легла криво — нажмите «Калибровка»", GREEN, 7)
+            updatePrimaryButton()
+        }
+    }
+
+    private fun tryRecalibrate() {
+        if (!calibAuto || mode != Mode.TRACK) return
+        val frame = lastFrame ?: return
+        val current = geometry ?: return
+        val w = frame.w
+        val h = frame.h
+        executor.execute {
+            val res = Detector.detectBoard(frame, Detector.piecePolarity(board))
+            runOnUiThread { onRecalibrated(res, w, h, current) }
+        }
+    }
+
+    private fun onRecalibrated(res: DetectedBoard?, w: Int, h: Int, current: BoardGeometry) {
+        if (mode != Mode.TRACK) return
+        if (res == null || res.quality < max(0.6f * calibQuality, 12f)) return
+        val tol = 0.02f * sqrt((w * w + h * h).toFloat())
+        val moved = res.corners.indices.any {
+            abs(res.corners[it].x - current.corners[it].x) > tol ||
+                abs(res.corners[it].y - current.corners[it].y) > tol
+        }
+        if (!moved) return
+        geometry = BoardGeometry(res.corners, OUT_SIZE)
+        overlay.geometry = geometry
+        mode = Mode.BASELINE
+        stability.reset()
+        ref = null
+        setStatus(
+            "Камера сдвинулась — доска найдена заново. Если после этого были ходы, введите их («Ход…»)",
+            ORANGE, 10,
+        )
+        updatePrimaryButton()
     }
 
     private fun onSettled(features: Frame) {
@@ -231,10 +373,13 @@ class GameActivity : AppCompatActivity() {
                         "Не понял, что изменилось. Поставьте фигуры ровно или введите ход («Ход…»)",
                         ORANGE, 8,
                     )
-                    MatchStatus.TOOMANY -> setStatus(
-                        "Слишком много изменений: уберите руки; если камера сдвинулась — нажмите «Калибровка»",
-                        ORANGE, 8,
-                    )
+                    MatchStatus.TOOMANY -> {
+                        setStatus(
+                            "Слишком много изменений: уберите руки; если камеру сдвинули — нажмите «Калибровка»",
+                            ORANGE, 8,
+                        )
+                        tryRecalibrate()
+                    }
                     MatchStatus.NOCHANGE -> Unit
                 }
             }
@@ -284,30 +429,38 @@ class GameActivity : AppCompatActivity() {
         return abs(area) / 2 > 1000
     }
 
-    private fun startCalibration() {
+    private fun startCalibration(manual: Boolean) {
         clicks.clear()
         overlay.clicks = emptyList()
         geometry = null
         overlay.geometry = null
-        overlay.confirmMode = false
-        overlay.calibrateMode = true
-        overlay.hint = null
         ref = null
         stability.reset()
-        mode = Mode.CALIBRATE
-        engine.cancel()
+        autoHistory.clear()
+        autoQuality.clear()
+        autoSince = null
+        autoLast = 0L
+        foundQuad = null
+        overlay.foundQuad = null
+        overlay.confirmMode = false
+        val manualMode = manual || !calibAuto
+        overlay.calibrateMode = manualMode
+        mode = if (manualMode) Mode.CALIBRATE else Mode.AUTO
+        overlay.autoMode = mode == Mode.AUTO
         updatePrimaryButton()
         defaultStatus()
     }
 
     private fun updatePrimaryButton() {
         primaryButton.text = when (mode) {
+            Mode.AUTO -> "Вручную"
             Mode.CALIBRATE -> "Сбросить"
             Mode.CONFIRM -> "Начать"
             else -> "Калибровка"
         }
         primaryButton.setOnClickListener {
             when (mode) {
+                Mode.AUTO -> startCalibration(manual = true)
                 Mode.CALIBRATE -> {
                     clicks.clear()
                     overlay.clicks = emptyList()
@@ -321,16 +474,30 @@ class GameActivity : AppCompatActivity() {
                     onPositionChanged()
                     updatePrimaryButton()
                 }
-                else -> startCalibration()
+                else -> startCalibration(manual = false)
             }
+        }
+    }
+
+    private fun beep() {
+        if (!soundEnabled) return
+        try {
+            toneGenerator.startTone(ToneGenerator.TONE_PROP_ACK, 150)
+        } catch (e: RuntimeException) {
         }
     }
 
     private fun pushMove(move: Move) {
         val description = board.describeMove(move)
+        val moverWhite = board.whiteTurn
         history.add(board)
         board = board.played(move)
-        setStatus("Ход распознан: $description", GREEN)
+        if (myColor != null && moverWhite != myColor) {
+            setStatus("Соперник сыграл: $description", OPP, 7)
+            beep()
+        } else {
+            setStatus(if (myColor != null) "Ваш ход: $description" else "Ход: $description", GREEN, 4)
+        }
         onPositionChanged()
     }
 
@@ -357,8 +524,9 @@ class GameActivity : AppCompatActivity() {
         history.clear()
         ref = null
         stability.reset()
-        mode = if (geometry != null) Mode.BASELINE else Mode.CALIBRATE
+        mode = if (geometry != null) Mode.BASELINE else if (calibAuto) Mode.AUTO else Mode.CALIBRATE
         overlay.calibrateMode = mode == Mode.CALIBRATE
+        overlay.autoMode = mode == Mode.AUTO
         overlay.confirmMode = false
         onPositionChanged()
         updatePrimaryButton()
@@ -377,7 +545,7 @@ class GameActivity : AppCompatActivity() {
         overlay.calibrateMode = mode == Mode.CALIBRATE
         onPositionChanged()
         updatePrimaryButton()
-        setStatus("Ход отменён. Расставьте фигуры или введите верный ход («Ход…» )", ORANGE, 8)
+        setStatus("Ход отменён. Расставьте фигуры или введите верный ход («Ход…»)", ORANGE, 8)
     }
 
     private fun showManualMoveDialog() {
@@ -442,6 +610,11 @@ class GameActivity : AppCompatActivity() {
         val text: String
         val color: Int
         when (mode) {
+            Mode.AUTO -> {
+                val what = if (startFen != null) "фигуры — как в выбранной позиции" else "фигуры — в начальной позиции"
+                text = "Ищу доску… Поставьте доску целиком в кадр, $what, руки уберите"
+                color = Color.WHITE
+            }
             Mode.CALIBRATE -> {
                 text = "Калибровка: кликните угол ${CORNER_NAMES[clicks.size]} — по кругу a1 → h1 → h8 → a8"
                 color = Color.WHITE

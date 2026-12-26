@@ -38,19 +38,35 @@ object Frames {
         return Frame(frame.w, frame.h, FloatArray(frame.gray.size) { (frame.gray[it] * k).toFloat() })
     }
 
-    fun warp(src: Frame, topToCam: FloatArray, outSize: Int): Frame {
-        val out = FloatArray(outSize * outSize)
-        for (y in 0 until outSize) {
-            for (x in 0 until outSize) {
+    fun warp(src: Frame, topToCam: FloatArray, outSize: Int): Frame =
+        warpRect(src, topToCam, outSize, outSize)
+
+    fun warpRect(src: Frame, H: FloatArray, outW: Int, outH: Int): Frame {
+        val out = FloatArray(outW * outH)
+        for (y in 0 until outH) {
+            for (x in 0 until outW) {
                 val px = x + 0.5f
                 val py = y + 0.5f
-                val w = topToCam[6] * px + topToCam[7] * py + topToCam[8]
-                val sx = (topToCam[0] * px + topToCam[1] * py + topToCam[2]) / w - 0.5f
-                val sy = (topToCam[3] * px + topToCam[4] * py + topToCam[5]) / w - 0.5f
-                out[y * outSize + x] = bilinear(src, sx, sy)
+                val w = H[6] * px + H[7] * py + H[8]
+                val sx = (H[0] * px + H[1] * py + H[2]) / w - 0.5f
+                val sy = (H[3] * px + H[4] * py + H[5]) / w - 0.5f
+                out[y * outW + x] = bilinear(src, sx, sy)
             }
         }
-        return Frame(outSize, outSize, out)
+        return Frame(outW, outH, out)
+    }
+
+    fun scale(src: Frame, newW: Int, newH: Int): Frame {
+        if (src.w == newW && src.h == newH) return src
+        val out = FloatArray(newW * newH)
+        val scaleX = src.w.toFloat() / newW
+        val scaleY = src.h.toFloat() / newH
+        for (y in 0 until newH) {
+            for (x in 0 until newW) {
+                out[y * newW + x] = bilinear(src, (x + 0.5f) * scaleX - 0.5f, (y + 0.5f) * scaleY - 0.5f)
+            }
+        }
+        return Frame(newW, newH, out)
     }
 
     private fun bilinear(src: Frame, x: Float, y: Float): Float {
@@ -141,17 +157,8 @@ object Frames {
     }
 
     fun scaleToWidth(src: Frame, targetW: Int): Frame {
-        if (src.w == targetW) return src
         val targetH = max(1, Math.round(src.h.toFloat() * targetW / src.w).toInt())
-        val out = FloatArray(targetW * targetH)
-        val scaleX = src.w.toFloat() / targetW
-        val scaleY = src.h.toFloat() / targetH
-        for (y in 0 until targetH) {
-            for (x in 0 until targetW) {
-                out[y * targetW + x] = bilinear(src, (x + 0.5f) * scaleX - 0.5f, (y + 0.5f) * scaleY - 0.5f)
-            }
-        }
-        return Frame(targetW, targetH, out)
+        return scale(src, targetW, targetH)
     }
 }
 

@@ -23,6 +23,8 @@ class MainActivity : AppCompatActivity() {
     private var maxDepth = 3
     private var useFen = false
     private var arrowEnabled = true
+    private var calibAuto = true
+    private var soundEnabled = true
     private lateinit var fenInput: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,6 +62,12 @@ class MainActivity : AppCompatActivity() {
             frontCamera, horizontal = true, onSelected = { frontCamera = it },
         ))
 
+        layout.addView(label("Калибровка доски"))
+        layout.addView(radioGroup(
+            listOf("Авто" to true, "Вручную" to false),
+            calibAuto, horizontal = true, onSelected = { calibAuto = it },
+        ))
+
         layout.addView(label("Время на ход"))
         layout.addView(radioGroup(
             listOf("1 с" to 1000, "2 с" to 2000, "5 с" to 5000, "10 с" to 10000),
@@ -76,6 +84,11 @@ class MainActivity : AppCompatActivity() {
             text = "Стрелка на камере"
             isChecked = true
             setOnCheckedChangeListener { _, checked -> arrowEnabled = checked }
+        })
+        layout.addView(CheckBox(this).apply {
+            text = "Звук при ходе соперника"
+            isChecked = true
+            setOnCheckedChangeListener { _, checked -> soundEnabled = checked }
         })
 
         layout.addView(label("Начальная позиция"))
@@ -145,6 +158,8 @@ class MainActivity : AppCompatActivity() {
             putExtra(GameActivity.EXTRA_THINK_MS, thinkMs)
             putExtra(GameActivity.EXTRA_MAX_DEPTH, maxDepth)
             putExtra(GameActivity.EXTRA_ARROW, arrowEnabled)
+            putExtra(GameActivity.EXTRA_CALIB_AUTO, calibAuto)
+            putExtra(GameActivity.EXTRA_SOUND, soundEnabled)
             putExtra(GameActivity.EXTRA_FEN, if (useFen) fen else null)
         }
         startActivity(intent)

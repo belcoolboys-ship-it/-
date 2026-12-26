@@ -21,6 +21,8 @@ class OverlayView(context: Context, attrs: AttributeSet?) : View(context, attrs)
     var clicks: List<Point> = emptyList()
     var calibrateMode: Boolean = false
     var confirmMode: Boolean = false
+    var autoMode: Boolean = false
+    var foundQuad: List<Point>? = null
     var hint: Move? = null
     var cameraSize: Pair<Int, Int>? = null
     var onCornerTapped: ((Point) -> Unit)? = null
@@ -94,6 +96,13 @@ class OverlayView(context: Context, attrs: AttributeSet?) : View(context, attrs)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (autoMode) {
+            val quad = foundQuad
+            if (quad != null && quad.size == 4) {
+                canvas.drawPath(polyPath(quad.map { cameraToView(it) }), gridPaint)
+            }
+            return
+        }
         val geo = geometry
         if (geo != null) {
             for ((a, b) in geo.gridLines()) {
